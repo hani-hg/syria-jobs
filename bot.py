@@ -30,8 +30,8 @@ def load_telegram_bot_token(environ=None):
 
 BOT_TOKEN = load_telegram_bot_token()
 
-# قراءة رقم القناة من إعدادات GitHub (يجب أن يكون الرقم -100...)
-TELEGRAM_CHANNEL_ID = os.environ.get("TELEGRAM_CHANNEL_ID", "").strip()
+# الرقم الصحيح للقناة مكتوب مباشرة هنا
+TELEGRAM_CHANNEL_ID = "-1004298292109"
 
 CHANNELS = [
     "wazafne175", "syrjob", "Jobs_Bank_Syr", "SyMOAD",
