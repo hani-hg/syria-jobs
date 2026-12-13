@@ -8,7 +8,6 @@ from bs4 import BeautifulSoup
 
 supabase = None
 
-
 def create_supabase_client():
     from supabase import create_client
 
@@ -24,23 +23,22 @@ def create_supabase_client():
     print("Supabase authentication: required SUPABASE_SERVICE_ROLE_KEY is present.")
     return create_client(url, service_role_key)
 
-
 def load_telegram_bot_token(environ=None):
     """Read the configured GitHub Actions secret without logging any token characters."""
     source = os.environ if environ is None else environ
     return (source.get("TELEGRAM_BOT_TOKEN") or "").strip()
 
-
 # GitHub Actions secret name: TELEGRAM_BOT_TOKEN. Never print or partially expose its value.
 BOT_TOKEN = load_telegram_bot_token()
-TELEGRAM_CHANNEL_ID = os.environ.get("TELEGRAM_CHANNEL_ID", "@syrianjobs_sy").strip()
+
+# تم كتابة اسم القناة مباشرة هنا لتجاوز مشاكل إعدادات GitHub
+TELEGRAM_CHANNEL_ID = "@syrianjobs_sy"
 
 CHANNELS = [
     "wazafne175", "syrjob", "Jobs_Bank_Syr", "SyMOAD",
     "syria_jobs", "job_syria", "syrianjobs", "jobs_in_syria"
 ]
 MAX_TELEGRAM_TEXT_CHARS = 500
-
 
 def make_delivery_identity(channel, post_reference, text):
     """Return a stable deduplication key and the best available source URL."""
@@ -53,7 +51,6 @@ def make_delivery_identity(channel, post_reference, text):
     digest = hashlib.sha256(payload).hexdigest()
     return f"sha256:{digest}", f"https://t.me/{channel}"
 
-
 def build_telegram_message(title, text, source):
     # Keep the announcement plain and bounded; inline links remain available in the source post.
     excerpt = (text or "")[:MAX_TELEGRAM_TEXT_CHARS]
@@ -62,7 +59,6 @@ def build_telegram_message(title, text, source):
     safe_title = (title or "إعلان وظيفة")[:100]
     safe_source = (source or "")[:256]
     return f"{safe_title}\n\n{excerpt}\n\nالمصدر: {safe_source}"
-
 
 def send_to_telegram(title, text, source):
     if not BOT_TOKEN:
@@ -104,7 +100,6 @@ def send_to_telegram(title, text, source):
         print(f"خطأ في النشر للقناة: {error}")
         return {"ok": False, "message_id": None, "error": error}
 
-
 def clean_title(text):
     lines = text.split("\n")
     for line in lines:
@@ -115,12 +110,10 @@ def clean_title(text):
                 return cleaned[:100]
     return "إعلان وظيفة"
 
-
 def clean_text(text):
     text = re.sub(r"المشاهدات:\s*\d+", "", text)
     text = re.sub(r"#\S+", "", text)
     return "\n".join([line.strip() for line in text.split("\n") if line.strip()])
-
 
 def fetch_telegram_jobs():
     all_jobs = []
@@ -176,7 +169,6 @@ def fetch_telegram_jobs():
         )
     return all_jobs
 
-
 def _claim_telegram_delivery(client, job, delivery_key):
     response = client.rpc(
         "claim_telegram_delivery",
@@ -190,7 +182,6 @@ def _claim_telegram_delivery(client, job, delivery_key):
     rows = response.data or []
     return bool(rows and isinstance(rows[0], dict) and rows[0].get("claimed") is True)
 
-
 def _record_telegram_result(client, delivery_key, send_result):
     sent = send_result.get("ok") is True
     update = {
@@ -200,7 +191,6 @@ def _record_telegram_result(client, delivery_key, send_result):
         "last_error": None if sent else (send_result.get("error") or "Unknown Telegram error")[:1000],
     }
     client.table("telegram_delivery_log").update(update).eq("source_key", delivery_key).execute()
-
 
 def save_to_supabase(jobs):
     added = 0
@@ -285,7 +275,6 @@ def save_to_supabase(jobs):
         raise RuntimeError(f"{database_failed} database operation(s) failed; see the log lines above.")
     return summary
 
-
 def run_bot():
     global supabase
     supabase = create_supabase_client()
@@ -300,7 +289,6 @@ def run_bot():
             f"{summary['telegram_failed']} Telegram message(s) failed after all fetched jobs were processed."
         )
     return summary
-
 
 if __name__ == "__main__":
     run_bot()
