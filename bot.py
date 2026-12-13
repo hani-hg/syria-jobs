@@ -28,11 +28,10 @@ def load_telegram_bot_token(environ=None):
     source = os.environ if environ is None else environ
     return (source.get("TELEGRAM_BOT_TOKEN") or "").strip()
 
-# GitHub Actions secret name: TELEGRAM_BOT_TOKEN. Never print or partially expose its value.
 BOT_TOKEN = load_telegram_bot_token()
 
-# تم كتابة اسم القناة مباشرة هنا لتجاوز مشاكل إعدادات GitHub
-TELEGRAM_CHANNEL_ID = "@syrianjobs_sy"
+# قراءة رقم القناة من إعدادات GitHub (يجب أن يكون الرقم -100...)
+TELEGRAM_CHANNEL_ID = os.environ.get("TELEGRAM_CHANNEL_ID", "").strip()
 
 CHANNELS = [
     "wazafne175", "syrjob", "Jobs_Bank_Syr", "SyMOAD",
@@ -41,7 +40,6 @@ CHANNELS = [
 MAX_TELEGRAM_TEXT_CHARS = 500
 
 def make_delivery_identity(channel, post_reference, text):
-    """Return a stable deduplication key and the best available source URL."""
     reference = (post_reference or "").strip().strip("/")
     if re.fullmatch(r"[A-Za-z0-9_]+/\d+", reference):
         return f"telegram:{reference}", f"https://t.me/{reference}"
@@ -52,7 +50,6 @@ def make_delivery_identity(channel, post_reference, text):
     return f"sha256:{digest}", f"https://t.me/{channel}"
 
 def build_telegram_message(title, text, source):
-    # Keep the announcement plain and bounded; inline links remain available in the source post.
     excerpt = (text or "")[:MAX_TELEGRAM_TEXT_CHARS]
     excerpt = re.sub(r"(?:https?://|www\.)[^\s]+", "[رابط في المصدر الأصلي]", excerpt)
     excerpt = excerpt[:MAX_TELEGRAM_TEXT_CHARS]
@@ -66,11 +63,10 @@ def send_to_telegram(title, text, source):
         print(f"تعذر النشر إلى Telegram: {error}")
         return {"ok": False, "message_id": None, "error": error}
     if not TELEGRAM_CHANNEL_ID:
-        error = "وجهة القناة غير مضبوطة؛ لن يُستخدم TELEGRAM_CHAT_ID القديم."
+        error = "وجهة القناة غير مضبوطة."
         print(f"تعذر النشر إلى Telegram: {error}")
         return {"ok": False, "message_id": None, "error": error}
 
-    # Plain text avoids Telegram HTML/Markdown parse errors; no parse_mode is sent.
     message = build_telegram_message(title, text, source)
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
     payload = {"chat_id": TELEGRAM_CHANNEL_ID, "text": message}
@@ -211,7 +207,6 @@ def save_to_supabase(jobs):
             channel = (job.get("company") or "").removeprefix("من قناة ")
             delivery_key, _ = make_delivery_identity(channel, None, job.get("description", ""))
 
-        # Database duplicate detection is deliberately independent from Telegram delivery.
         try:
             check = client.table("job_submissions").select("id").eq("title", job_data["title"]).execute()
             if not check.data:
@@ -225,7 +220,6 @@ def save_to_supabase(jobs):
             database_failed += 1
             print(f"❌ خطأ في قاعدة الوظائف: {exc}")
 
-        # The separate ledger, not job_submissions, decides whether Telegram is attempted.
         try:
             claimed = _claim_telegram_delivery(client, job_data, delivery_key)
             if not claimed:
