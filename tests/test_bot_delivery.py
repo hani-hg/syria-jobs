@@ -258,5 +258,24 @@ class TelegramDeliveryTests(unittest.TestCase):
         self.assertEqual(client.delivery_updates[0][0]["status"], "sent")
 
 
+class BotRunTests(unittest.TestCase):
+    def test_all_source_failures_fail_the_run(self):
+        with patch.object(bot, "CHANNELS", ["unavailable_source"]), patch.object(
+            bot.requests, "get", side_effect=RuntimeError("simulated source outage")
+        ):
+            with self.assertRaisesRegex(RuntimeError, "تعذر الوصول إلى جميع مصادر Telegram"):
+                bot.fetch_telegram_jobs()
+
+    def test_telegram_failures_fail_after_the_batch_is_processed(self):
+        failed_summary = {"telegram_failed": 1}
+        with patch.object(bot, "create_supabase_client", return_value=object()), patch.object(
+            bot, "fetch_telegram_jobs", return_value=[sample_job()]
+        ), patch.object(bot, "save_to_supabase", return_value=failed_summary) as saver:
+            with self.assertRaisesRegex(RuntimeError, "Telegram message\(s\) failed"):
+                bot.run_bot()
+
+        saver.assert_called_once_with([sample_job()])
+
+
 if __name__ == "__main__":
     unittest.main()
