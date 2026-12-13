@@ -1,0 +1,91 @@
+name: Telegram diagnostic (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check token, channel, and posting permission
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          token = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+          channel = "@syrianjobs_sy"
+
+          if not token:
+              print("TELEGRAM_BOT_TOKEN is missing or empty.")
+              sys.exit(1)
+
+          def call(method, params=None):
+              url = f"https://api.telegram.org/bot{token}/{method}"
+              data = json.dumps(params).encode() if params is not None else None
+              headers = {"Content-Type": "application/json"} if data else {}
+              request = urllib.request.Request(
+                  url,
+                  data=data,
+                  headers=headers,
+                  method="POST" if data else "GET",
+              )
+
+              try:
+                  with urllib.request.urlopen(request, timeout=15) as response:
+                      status = response.status
+                      body = response.read()
+              except urllib.error.HTTPError as error:
+                  status = error.code
+                  body = error.read()
+              except Exception as error:
+                  # لا نطبع نص الخطأ حتى لا يظهر عنوان الطلب الذي يحتوي التوكن.
+                  print(f"{method}: network error ({type(error).__name__})")
+                  return {}
+
+              try:
+                  result = json.loads(body)
+              except ValueError:
+                  print(f"{method}: HTTP {status}; response was not JSON")
+                  return {}
+
+              print(
+                  f"{method}: HTTP {status}; ok={result.get('ok')}; "
+                  f"error_code={result.get('error_code')}; "
+                  f"description={result.get('description')}"
+              )
+              return result
+
+          me = call("getMe")
+          if not me.get("ok"):
+              sys.exit(1)
+
+          bot = me["result"]
+          print("bot_username:", bot.get("username"))
+
+          chat = call("getChat", {"chat_id": channel})
+          if not chat.get("ok"):
+              sys.exit(1)
+
+          channel_info = chat["result"]
+          print(
+              "channel_id:", channel_info.get("id"),
+              "username:", channel_info.get("username"),
+              "type:", channel_info.get("type"),
+          )
+
+          member = call(
+              "getChatMember",
+              {"chat_id": channel, "user_id": bot["id"]},
+          )
+          if member.get("ok"):
+              status = member["result"].get("status")
+              can_post = member["result"].get("can_post_messages")
+              print("bot_status:", status)
+              print("can_post_messages:", can_post)
+          PY
