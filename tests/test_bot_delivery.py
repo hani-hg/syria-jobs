@@ -87,6 +87,40 @@ def sample_job():
 
 
 class TelegramDeliveryTests(unittest.TestCase):
+    def test_job_filter_accepts_a_vacancy_notice(self):
+        self.assertTrue(
+            bot.is_job_announcement("إعلان توظيف: مطلوب مهندسين للعمل في مديرية الصحة")
+        )
+
+    def test_job_filter_accepts_application_and_appointment_context(self):
+        self.assertTrue(
+            bot.is_job_announcement("فتح باب التقديم لتعيين فنيين للعمل في المؤسسة")
+        )
+
+    def test_job_filter_rejects_general_appointment_news(self):
+        self.assertFalse(
+            bot.is_job_announcement("صدور قرار تعيين مدير جديد ونقل مدير آخر")
+        )
+
+    def test_job_filter_rejects_generic_news(self):
+        self.assertFalse(
+            bot.is_job_announcement("وزير الصحة يزور المشفى ويفتتح جناحاً جديداً")
+        )
+
+    def test_job_filter_rejects_tenders_even_if_they_mention_a_job_role(self):
+        self.assertFalse(
+            bot.is_job_announcement(
+                "مطلوب مهندس للإشراف على مناقصات وزارة الزراعة وتوريد المعدات"
+            )
+        )
+
+    def test_job_filter_rejects_student_admissions(self):
+        self.assertFalse(
+            bot.is_job_announcement(
+                "مفاضلات الطلاب: التقديم للناجحين في الشهادة الثانوية للقبول الجامعي"
+            )
+        )
+
     def test_token_is_read_from_exact_environment_name_and_trimmed(self):
         self.assertEqual(
             bot.load_telegram_bot_token({"TELEGRAM_BOT_TOKEN": "  123456:secret  "}),
@@ -266,12 +300,42 @@ class BotRunTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "تعذر الوصول إلى جميع مصادر Telegram"):
                 bot.fetch_telegram_jobs()
 
+    def test_only_the_latest_twenty_channel_messages_are_examined(self):
+        message_html = "".join(
+            f'<div class="tgme_widget_message"><div class="tgme_widget_message_text">'
+            f'Message {index:02d}: a sample post with enough text to pass the length check.'
+            "</div></div>"
+            for index in range(22)
+        )
+
+        class FakeResponse:
+            text = message_html
+
+            def raise_for_status(self):
+                return None
+
+        inspected = []
+
+        def reject_message(text):
+            inspected.append(text)
+            return False
+
+        with patch.object(bot, "CHANNELS", ["source_channel"]), patch.object(
+            bot.requests, "get", return_value=FakeResponse()
+        ), patch.object(bot, "is_job_announcement", side_effect=reject_message):
+            jobs = bot.fetch_telegram_jobs()
+
+        self.assertEqual(jobs, [])
+        self.assertEqual(len(inspected), 20)
+        self.assertTrue(inspected[0].startswith("Message 02"))
+        self.assertTrue(inspected[-1].startswith("Message 21"))
+
     def test_telegram_failures_fail_after_the_batch_is_processed(self):
         failed_summary = {"telegram_failed": 1}
         with patch.object(bot, "create_supabase_client", return_value=object()), patch.object(
             bot, "fetch_telegram_jobs", return_value=[sample_job()]
         ), patch.object(bot, "save_to_supabase", return_value=failed_summary) as saver:
-            with self.assertRaisesRegex(RuntimeError, "Telegram message\(s\) failed"):
+            with self.assertRaisesRegex(RuntimeError, r"Telegram message\(s\) failed"):
                 bot.run_bot()
 
         saver.assert_called_once_with([sample_job()])
