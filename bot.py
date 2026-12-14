@@ -35,8 +35,22 @@ TELEGRAM_CHANNEL_ID = "-1004298292109"
 
 CHANNELS = [
     "wazafne175", "syrjob", "Jobs_Bank_Syr", "SyMOAD",
-    "syria_jobs", "job_syria", "syrianjobs", "jobs_in_syria"
+    "SyrMOEgov", "SyrMOfH", "SyrSMOT", "SyrMOfA", "SyMOHEASR",
+    "SyrMOfE", "SyMOSAAL", "syrianmoi", "SyrMOfj", "SyrMOfF",
+    "SyMOEAI", "MOEAFT", "syrianmofaex1", "SyMOIGov", "SyMOLAAE",
+    "MOPWAH", "SySMOfT", "syria_jobs", "job_syria", "syrianjobs",
+    "jobs_in_syria"
 ]
+GOVERNMENT_CHANNELS = {
+    channel.casefold()
+    for channel in (
+        "SyMOAD", "SyrMOEgov", "SyrMOfH", "SyrSMOT", "SyrMOfA",
+        "SyMOHEASR", "SyrMOfE", "SyMOSAAL", "syrianmoi", "SyrMOfj",
+        "SyrMOfF", "SyMOEAI", "MOEAFT", "syrianmofaex1", "SyMOIGov",
+        "SyMOLAAE", "MOPWAH", "SySMOfT",
+    )
+}
+MAX_TELEGRAM_MESSAGES_PER_CHANNEL = 20
 MAX_TELEGRAM_TEXT_CHARS = 500
 
 def make_delivery_identity(channel, post_reference, text):
@@ -111,6 +125,84 @@ def clean_text(text):
     text = re.sub(r"#\S+", "", text)
     return "\n".join([line.strip() for line in text.split("\n") if line.strip()])
 
+
+def normalize_job_text(text):
+    text = (text or "").casefold().translate(str.maketrans({
+        "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ة": "ه", "ـ": ""
+    }))
+    text = re.sub(r"[\u064b-\u065f\u0670]", "", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def is_job_announcement(text):
+    """Accept vacancy/recruitment notices, not generic news or procurement ads."""
+    normalized = normalize_job_text(text)
+    if not normalized:
+        return False
+
+    procurement_terms = (
+        "مناقصه", "مناقصات", "مزايده", "مزايدات", "استدراج عروض", "طلب عروض",
+        "توريد", "شراء مواد", "بيع بالمزاد", "طلب تقديم اسعار", "طلب تقديم عروض",
+    )
+    if any(normalize_job_text(term) in normalized for term in procurement_terms):
+        return False
+
+    education_admission_terms = (
+        "مفاضله", "مفاضلات", "القبول الجامعي", "مفاضله القبول", "مفاضلات القبول",
+        "مفاضله الطلاب", "مفاضلات الطلاب", "القبول الطلابي", "قبول الطلاب",
+        "الشهاده الثانويه", "تسجيل الطلاب", "تسجيل الطلبه",
+    )
+    explicit_job_terms = (
+        "وظيفه", "وظائف", "شاغر", "شواغر", "فرصه عمل", "فرص عمل",
+        "فرصه وظيفيه", "فرص وظيفيه", "توظيف", "التوظيف", "اعلان توظيف",
+        "مسابقه التوظيف", "مسابقه للتوظيف", "مسابقه توظيف", "طلبات التوظيف",
+        "job vacancy", "job vacancies", "job opening", "job openings",
+        "employment opportunity", "employment opportunities", "recruitment",
+        "hiring",
+    )
+    has_explicit_job_signal = any(
+        normalize_job_text(term) in normalized for term in explicit_job_terms
+    )
+    if any(normalize_job_text(term) in normalized for term in education_admission_terms):
+        if not has_explicit_job_signal:
+            return False
+
+    if has_explicit_job_signal:
+        return True
+
+    role_terms = (
+        "موظف", "موظفه", "عامل", "فني", "مهندس", "طبيب", "ممرض", "معلم",
+        "مدرس", "استاذ", "محاسب", "مراقب", "سائق", "حارس", "صيدلي",
+        "اختصاصي", "اداري", "تقني", "باحث", "قابله", "مستخدم", "كوادر",
+        "عاملين", "موظفين", "مدرسين", "مهندسين",
+    )
+    has_role = any(normalize_job_text(term) in normalized for term in role_terms)
+    if not has_role:
+        return False
+
+    hiring_intent_terms = (
+        "مطلوب", "مطلوبه", "مطلوبين", "بحاجه الى", "حاجتها الى", "حاجتها لشغل",
+        "تعلن عن حاجتها", "تبحث عن", "استقطاب كوادر",
+    )
+    if any(normalize_job_text(term) in normalized for term in hiring_intent_terms):
+        return True
+
+    application_terms = (
+        "تقديم", "التقديم", "التقدم", "مسابقه", "للتعيين", "التعيين", "تعيين"
+    )
+    has_application_context = any(
+        normalize_job_text(term) in normalized for term in application_terms
+    )
+    has_job_role_context = any(
+        normalize_job_text(term) in normalized
+        for term in (
+            "وظيفه", "وظائف", "التوظيف", "التعاقد", "للعمل", "الشواغر",
+            "التعيين", "تعيين",
+        )
+    )
+    return has_application_context and has_job_role_context
+
+
 def fetch_telegram_jobs():
     all_jobs = []
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
@@ -120,6 +212,7 @@ def fetch_telegram_jobs():
 
     for channel in CHANNELS:
         channel_jobs = 0
+        rejected_messages = 0
         try:
             response = requests.get(f"https://t.me/s/{channel}", headers=headers, timeout=15)
             response.raise_for_status()
@@ -127,13 +220,21 @@ def fetch_telegram_jobs():
             soup = BeautifulSoup(response.text, "html.parser")
             messages = soup.find_all("div", class_="tgme_widget_message_text")
 
-            for msg in messages[-2:]:
+            for msg in messages[-MAX_TELEGRAM_MESSAGES_PER_CHANNEL:]:
                 raw_text = msg.get_text(separator="\n").strip()
                 if len(raw_text) < 30:
                     continue
                 cleaned_text = clean_text(raw_text)
+                if not is_job_announcement(cleaned_text):
+                    rejected_messages += 1
+                    continue
                 title = clean_title(cleaned_text)
-                job_type = "حكومي" if any(word in cleaned_text for word in gov_keywords) else "خاص"
+                job_type = (
+                    "حكومي"
+                    if channel.casefold() in GOVERNMENT_CHANNELS
+                    or any(word in cleaned_text for word in gov_keywords)
+                    else "خاص"
+                )
 
                 message_container = msg.find_parent("div", class_="tgme_widget_message")
                 post_reference = message_container.get("data-post") if message_container else None
@@ -153,7 +254,11 @@ def fetch_telegram_jobs():
                 }
                 all_jobs.append(job)
                 channel_jobs += 1
-            print(f"المصدر {channel}: تم جلب {channel_jobs} إعلان/إعلانات مؤهلة.")
+            print(
+                f"المصدر {channel}: {channel_jobs} إعلان وظيفة مؤهل، "
+                f"وتجاهل {rejected_messages} رسالة غير وظيفية من آخر "
+                f"{MAX_TELEGRAM_MESSAGES_PER_CHANNEL} رسالة."
+            )
         except Exception as exc:
             failed_channels.append(channel)
             print(f"فشل جلب المصدر {channel}: {exc}")
