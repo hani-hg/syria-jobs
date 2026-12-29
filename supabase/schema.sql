@@ -141,6 +141,8 @@ as $function$
     job.created_at
   from public.job_submissions as job
   where job.status = 'approved'
+    and job.listing_type in ('job','seeker')
+    and job.type in ('حكومي','خاص')
     and job.deadline >= current_date
   order by job.created_at desc;
 $function$;

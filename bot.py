@@ -52,6 +52,13 @@ GOVERNMENT_CHANNELS = {
 }
 MAX_TELEGRAM_MESSAGES_PER_CHANNEL = 20
 MAX_TELEGRAM_TEXT_CHARS = 500
+SSF_JOBS_URL = "https://recruitment.ssf.gov.sy/Jobs"
+SSF_BASE_URL = "https://recruitment.ssf.gov.sy"
+ARABIC_MONTHS = {
+    "كانون الثاني": 1, "شباط": 2, "آذار": 3, "نيسان": 4,
+    "أيار": 5, "حزيران": 6, "تموز": 7, "آب": 8,
+    "أيلول": 9, "تشرين الأول": 10, "تشرين الثاني": 11, "كانون الأول": 12,
+}
 
 def make_delivery_identity(channel, post_reference, text):
     reference = (post_reference or "").strip().strip("/")
@@ -270,6 +277,59 @@ def fetch_telegram_jobs():
         )
     return all_jobs
 
+
+def parse_ssf_deadline(text):
+    match = re.search(
+        r"آخر موعد\s+(\d{1,2})\s+(كانون الثاني|شباط|آذار|نيسان|أيار|حزيران|تموز|آب|أيلول|تشرين الأول|تشرين الثاني|كانون الأول)(?:\s+(\d{4}))?",
+        text or "",
+    )
+    if not match:
+        return (datetime.now() + timedelta(days=14)).strftime("%Y-%m-%d")
+    day = int(match.group(1))
+    month = ARABIC_MONTHS[match.group(2)]
+    year = int(match.group(3) or datetime.now().year)
+    if not match.group(3) and month < datetime.now().month:
+        year += 1
+    return f"{year:04d}-{month:02d}-{day:02d}"
+
+
+def fetch_ssf_jobs():
+    """Fetch structured vacancies from the Syrian Sovereign Fund recruitment portal."""
+    response = requests.get(SSF_JOBS_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "html.parser")
+    jobs = []
+    seen = set()
+    for link in soup.find_all("a", href=True):
+        href = link.get("href", "")
+        if "/Jobs/Details/" not in href:
+            continue
+        source = href if href.startswith("http") else f"{SSF_BASE_URL}{href}"
+        if source in seen:
+            continue
+        seen.add(source)
+        detail = requests.get(source, headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+        if not detail.ok:
+            continue
+        detail_soup = BeautifulSoup(detail.text, "html.parser")
+        title = detail_soup.title.get_text(" ", strip=True).split(" | ")[0] if detail_soup.title else link.get_text(" ", strip=True)
+        text = detail_soup.get_text("\n", strip=True)
+        if not title or "|" not in (detail_soup.title.get_text(" ", strip=True) if detail_soup.title else ""):
+            title = link.get_text(" ", strip=True).split("آخر موعد")[0].strip() or "إعلان وظيفة"
+        jobs.append({
+            "title": title[:100],
+            "company": "بوابة التوظيف - الصندوق السيادي السوري",
+            "governorate": "سوريا",
+            "field": "عام",
+            "type": "حكومي",
+            "deadline": parse_ssf_deadline(text),
+            "description": clean_text(text)[:5000],
+            "source": source,
+            "status": "pending",
+        })
+    print(f"مصدر SSF: {len(jobs)} إعلان وظيفة مؤهل.")
+    return jobs
+
 def _claim_telegram_delivery(client, job, delivery_key):
     response = client.rpc(
         "claim_telegram_delivery",
@@ -378,6 +438,10 @@ def run_bot():
     global supabase
     supabase = create_supabase_client()
     new_jobs = fetch_telegram_jobs()
+    try:
+        new_jobs.extend(fetch_ssf_jobs())
+    except Exception as exc:
+        print(f"فشل جلب مصدر SSF، ستستمر بقية المصادر: {exc}")
     if not new_jobs:
         print("لم تُعثر على إعلانات مؤهلة في الرسائل الأخيرة للمصادر.")
         return {"jobs_fetched": 0, "telegram_failed": 0}

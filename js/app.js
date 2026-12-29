@@ -43,9 +43,18 @@ function formatCount(value) {
   return Number.isFinite(count) ? count.toLocaleString('ar-SY') : '0';
 }
 function isExpired(value) { return Boolean(value && String(value).slice(0,10) < localISODate()); }
+function isLikelyJob(ad) {
+  if (!ad || !['job','seeker'].includes(ad.listing_type)) return false;
+  if (!['حكومي','خاص'].includes(ad.type)) return false;
+  const text = norm([ad.title, ad.description, ad.field].join(' '));
+  const newsOnlyTerms = ['خبر عاجل','اخر الاخبار','نعي','طقس اليوم','اسعار الذهب','سعر الدولار','بيان صحفي','تصريح صحفي','افتتاح','اجتماع مجلس الوزراء'];
+  const jobTerms = ['وظيفه','وظائف','شاغر','شواغر','توظيف','مطلوب','فرصه عمل','فرص عمل','تعيين','مسابقه التوظيف','مهندس','محاسب','مدرس','معلم','طبيب','ممرض','موظف','عامل','سائق'];
+  return !newsOnlyTerms.some((term) => text.includes(norm(term))) || jobTerms.some((term) => text.includes(norm(term)));
+}
 function getSectionAds() {
   const conf = SECTION[activeSection];
   return ads.filter((ad) => {
+    if (!isLikelyJob(ad)) return false;
     if (isExpired(ad.deadline)) return false;
     if (conf.listingType === 'seeker') return ad.listing_type === 'seeker';
     return ad.listing_type !== 'seeker' && ad.type === conf.sector;
@@ -108,7 +117,7 @@ async function loadAds() {
         .order('created_at',{ascending:false});
     }
     if (result.error) throw result.error;
-    ads = result.data || [];
+    ads = (result.data || []).filter(isLikelyJob);
     const locations = [...new Set([...GOVERNORATES,...ads.map((a)=>a.governorate).filter(Boolean)])];
     const fields = [...new Set([...FIELDS,...ads.map((a)=>a.field).filter(Boolean)])];
     fillSelect($('locationFilter'),locations,'كل المحافظات');
