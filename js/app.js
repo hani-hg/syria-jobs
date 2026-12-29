@@ -7,6 +7,8 @@ const FIELDS = ['تقنية المعلومات','التعليم','الطب وا�
 const SECTION = {gov:{title:'وظائف حكومية', eyebrow:'فرص القطاع العام', listingType:'job', sector:'حكومي'},private:{title:'وظائف قطاع خاص',eyebrow:'فرص الشركات والجهات',listingType:'job',sector:'خاص'},seeker:{title:'مطلوب وظيفة',eyebrow:'باحثون عن فرصة',listingType:'seeker'}};
 let ads = [];
 let activeSection = 'gov';
+let adsChannel = null;
+let adsLoadPromise = null;
 const $ = (id) => document.getElementById(id);
 const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const localISODate = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
@@ -60,6 +62,21 @@ function getSectionAds() {
     return ad.listing_type !== 'seeker' && ad.type === conf.sector;
   });
 }
+function updateSectionCounts() {
+  Object.keys(SECTION).forEach((sectionName) => {
+    const conf = SECTION[sectionName];
+    const count = ads.filter((ad) => {
+      if (!isLikelyJob(ad) || isExpired(ad.deadline)) return false;
+      if (conf.listingType === 'seeker') return ad.listing_type === 'seeker';
+      return ad.listing_type !== 'seeker' && ad.type === conf.sector;
+    }).length;
+    const counter = document.querySelector(`[data-count-for="${sectionName}"]`);
+    if (!counter) return;
+    counter.hidden = count === 0;
+    counter.textContent = count > 40 ? '41+' : formatCount(count);
+    counter.setAttribute('aria-label', `${formatCount(count)} إعلان`);
+  });
+}
 function render() {
   const query = norm($('searchInput').value);
   const location = $('locationFilter').value;
@@ -104,10 +121,12 @@ function showListingLoadError(error) {
   $('retryLoad').hidden = false;
 }
 async function loadAds() {
+  if (adsLoadPromise) return adsLoadPromise;
   $('resultCount').textContent = 'جارٍ تحميل الإعلانات…';
   $('emptyState').hidden = true;
   $('retryLoad').hidden = true;
-  try {
+  adsLoadPromise = (async () => {
+   try {
     let result = await db.rpc('list_public_jobs');
     if (result.error && ['PGRST202','42883'].includes(result.error.code)) {
       result = await db.from(TABLE)
@@ -118,14 +137,29 @@ async function loadAds() {
     }
     if (result.error) throw result.error;
     ads = (result.data || []).filter(isLikelyJob);
+    updateSectionCounts();
     const locations = [...new Set([...GOVERNORATES,...ads.map((a)=>a.governorate).filter(Boolean)])];
     const fields = [...new Set([...FIELDS,...ads.map((a)=>a.field).filter(Boolean)])];
     fillSelect($('locationFilter'),locations,'كل المحافظات');
     fillSelect($('categoryFilter'),fields,'كل المجالات');
     render();
-  } catch (error) {
+   } catch (error) {
     showListingLoadError(error);
-  }
+   } finally {
+    adsLoadPromise = null;
+   }
+  })();
+  return adsLoadPromise;
+}
+function subscribeToAdChanges() {
+  if (adsChannel) return;
+  adsChannel = db.channel('public-job-counts')
+    .on('postgres_changes', {event: '*', schema: 'public', table: TABLE}, () => loadAds())
+    .subscribe((status) => {
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        console.warn('تحديث الإعلانات اللحظي غير متاح؛ ستُحدّث العدادات عند إعادة التحميل.');
+      }
+    });
 }
 function setSection(name) {
   activeSection = name;
@@ -259,6 +293,7 @@ fillSelect($('field'),FIELDS,'اختر المجال');
 setFormType();
 $('retryLoad').addEventListener('click',loadAds);
 loadAds();
+subscribeToAdChanges();
 
 function openDetails(id) {
   const ad = ads.find((item) => String(item.id) === String(id));
